@@ -1,0 +1,861 @@
+---
+title: "1. Workflow"
+author: "Ishan"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+# Load libraries
+```{r}
+# Install packages, Only one time is enough
+install.packages(c("dplyr", "vegan", "ggplot2", "ggrepel", "Rtsne", "rpart", "rpart.plot", "randomForest"))
+
+library(dplyr)
+library(ggplot2)
+library(ggrepel)
+library(randomForest)
+```
+## Download data from internet
+```{r}
+# download without column/ variable names
+data <- read.csv(
+  "https://archive.ics.uci.edu/ml/machine-learning-databases/wine/wine.data",  header = FALSE
+)
+
+# include variable names also
+colnames(data) <- c(
+  "Class",
+  "Alcohol",
+  "Malic_Acid",
+  "Ash",
+  "Alkalinity_of_Ash",
+  "Magnesium",
+  "Total_Phenols",
+  "Flavanoids",
+  "Nonflavanoid_Phenols",
+  "Proanthocyanins",
+  "Color_Intensity",
+  "Hue",
+  "OD280_OD315",
+  "Proline"
+)
+
+wine <- data
+wine$Class <- as.factor(wine$Class)
+
+head(wine)
+dim(wine)
+unique(wine$Class)
+```
+## Visualise distributions
+```{r}
+names1 <- colnames(wine)
+
+# check data distributions for outliers and variation detection
+for (nam in names1) {
+  if (is.numeric(wine[[nam]])) {
+    hist(wine[[nam]], main = nam, breaks = 30)
+  }
+}
+```
+# Dimensionality Reduction
+## Dont need a known grouping variable
+```{r}
+colnames(wine) 
+
+wine_num <- wine[,-1]
+```
+
+## normalise and calculate distance
+```{r}
+wine_scaled <- scale(wine_num) #noramlise, standardise
+
+wine_dist <- dist(wine_scaled, method = "euclidean")  #calculate distnnce
+
+```
+
+## multidimensional scaling
+```{r}
+wine_mds <- cmdscale(wine_dist, k = 2, eig = TRUE)
+
+# Coordinates
+mds_scores <- as.data.frame(wine_mds$points)
+
+colnames(mds_scores) <- c("MDS1", "MDS2")
+mds_scores
+```
+## Plot MDS
+```{r}
+plot(
+  mds_scores$MDS1,
+  mds_scores$MDS2,
+  col = "gray",
+  pch = 19,
+  xlab = "MDS1",
+  ylab = "MDS2",
+  main = "MDS of Wine Data"
+)
+```
+## Assign known groups as colors
+```{r}
+mds_scores$Type <- wine$Class
+
+head(mds_scores)
+```
+## colored MDS
+```{r}
+plot(
+  mds_scores$MDS1,
+  mds_scores$MDS2,
+  col = as.numeric(mds_scores$Type),
+  pch = 19,
+  xlab = "MDS1",
+  ylab = "MDS2",
+  main = "MDS of Wine Data"
+)
+
+legend(
+  "topright",
+  legend = levels(as.factor(mds_scores$Type)),
+  col = 1:length(levels(as.factor(mds_scores$Type))),
+  pch = 19 )
+
+# We can see there are spatial differences according to the collected variables
+# Now need to check what are the variables causing these differences
+```
+use PCA or similar technique to check driving forces
+
+## Principal component analysis (Linera approach with respective variables involved)
+
+```{r}
+library(vegan)  #install package
+
+# Generate PCA plots using Vegan package
+env.pca <- rda(wine_scaled)
+
+# Check summary Eigenvalues values and their contribution to variance 
+summary(env.pca)
+# Directly access Eigenvalues values
+env.pca$CA$eig
+
+# Selection of intended PC axis for visualization
+x <- 1
+y <- 2
+
+# Obtain percentage variance explained automatically using pca table
+var.exp <- round(env.pca$CA$eig / sum(env.pca$CA$eig) * 100,1)
+names(var.exp) <- as.character(as.roman(1:length(var.exp)))
+
+# Obtain percentage variance explained automatically using pca table
+xlabel <- function(x) {paste0("PC ", names(var.exp[x]), " (", var.exp[x], "%)")}
+ylabel <- function(y) {paste0("PC ", names(var.exp[y]), " (", var.exp[y], "%)")}
+
+# Create data frames from the relevant parts of env.pca
+df_u <- as.data.frame(env.pca$CA$u)
+df_v <- as.data.frame(env.pca$CA$v)
+
+# Ensure the data frames have appropriate column names for ggplot
+colnames(df_u) <- paste0("PC", 1:ncol(df_u))
+colnames(df_v) <- paste0("PC", 1:ncol(df_v))
+
+
+# Plotting with ggplot
+ggplot() +
+  geom_point(
+    data = df_u,
+    aes(x = PC1, y = PC2, color = as.factor(wine$Class)),
+    size = 2
+  ) +
+  
+  geom_text(
+    data = df_v,
+    aes(x = 1.1*PC1, y = 1.1*PC2, label = rownames(df_v)),
+    size = 3.5,
+    color = "blue3",
+    fontface = "bold"
+  ) +
+  
+  geom_segment(
+    data = df_v,
+    aes(x = 0, y = 0, xend = 1.1*PC1, yend = 1.1*PC2),
+    arrow = arrow(length = unit(0.2, "cm")),
+    color = "lightblue4"
+  ) +
+  
+  geom_vline(xintercept = 0, color = "grey70", linetype = 2) +
+  geom_hline(yintercept = 0, color = "grey70", linetype = 2) +
+  
+  scale_x_continuous(sec.axis = dup_axis(labels = NULL, name = NULL)) +
+  scale_y_continuous(sec.axis = dup_axis(labels = NULL, name = NULL)) +
+  
+  xlab(xlabel(1)) +
+  ylab(ylabel(2)) +
+  
+  scale_color_manual(values = c("#C77CFF","#F8766D","#83B20D")) +
+  labs(color = "Class") +
+  
+  theme(
+    axis.ticks.x = element_blank(),
+    axis.ticks.y = element_blank(),
+    panel.background = element_blank(),
+    panel.border = element_blank(),
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "gray25"),
+    text = element_text(size = 12),
+    axis.text = element_text(size = 10, colour = "gray25"),
+    axis.title = element_text(size = 14, colour = "gray25"),
+    legend.title = element_text(size = 12),
+    legend.key = element_blank(),
+    legend.position = "right",
+    legend.text = element_text(size = 12, color = "black")
+  )
+```
+Class 1 → Barolo, Premium red wine, Typically highest alcohol and phenol content Considered the “easiest” to separate in ML models
+
+Class 2 → Grignolino, Lighter-bodied red wine, Intermediate chemical properties More overlap with other classes
+
+Class 3 → Barbera, High acidity, deep color intensity Chemically distinct in some features, but overlaps in others
+
+## Add PCA  first two columns to the original wine dataset
+```{r}
+wine$PC1 <- env.pca$CA$u[,1]
+wine$PC2 <- env.pca$CA$u[,2]
+head(wine)
+```
+
+## t-SNE plot (Nonlinear Approach)
+```{r}
+library(Rtsne)
+
+set.seed(56)  # important for reproducibility
+
+tsne.out <- Rtsne(
+  wine_scaled,
+  dims = 2,
+  perplexity = 30,   # adjust depending on sample size (typically 5–50)
+  verbose = TRUE,
+  max_iter = 1000
+)
+
+df_tsne <- data.frame(
+  Dim1 = tsne.out$Y[,1],
+  Dim2 = tsne.out$Y[,2],
+  Class = as.factor(wine$Class)
+)
+
+ggplot(df_tsne, aes(x = Dim1, y = Dim2, color = Class)) +
+  geom_point(size = 2) +
+  
+  geom_vline(xintercept = 0, color = "grey70", linetype = 2) +
+  geom_hline(yintercept = 0, color = "grey70", linetype = 2) +
+  
+  scale_color_manual(values = c("#C77CFF","#F8766D","#83B20D")) +
+  labs(
+    title = "t-SNE of Wine Dataset",
+    x = "t-SNE 1",
+    y = "t-SNE 2",
+    color = "Class"
+  ) +
+  
+  theme(
+    panel.background = element_blank(),
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "gray25"),
+    text = element_text(size = 12),
+    axis.title = element_text(size = 14),
+    legend.position = "right"
+  )
+
+# t-SNE plots can be used to visualize the data, we cannot extract components as same as MDS and PCA
+```
+
+
+# Clustering
+## Dendrogram/ Hierarchical Clustering
+```{r}
+hc <- hclust(dist(wine_scaled), method="ward.D2")
+
+plot(hc, hang = -1, cex = 0.6, main = "Dendrogram")
+rect.hclust(hc, k = 3, border = "red")
+
+wine$H_clust <- cutree(hc, k = 3)
+```
+### Visualise in PCA biplot
+```{r}
+
+ggplot() +
+  geom_point(data = df_u, aes(x = PC1, y = PC2), color = as.factor(wine$H_clust), size = 2) +
+    geom_vline(xintercept = 0, color = "grey70", linetype = 2) +
+  geom_hline(yintercept = 0, color = "grey70", linetype = 2) +
+  scale_x_continuous(sec.axis = dup_axis(labels = NULL, name = NULL)) +
+  scale_y_continuous(sec.axis = dup_axis(labels = NULL, name = NULL)) +
+  xlab(xlabel(1)) +
+  ylab(ylabel(2)) +
+  scale_color_manual(values = c("#C77CFF","#F8766D","#83B20D")) +
+  theme(
+    axis.ticks.x = element_blank(),
+    axis.ticks.y = element_blank(),
+    panel.background = element_blank(),
+    panel.border = element_blank(),
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "gray25"),
+    text = element_text(size = 12),
+    axis.text = element_text(size = 10, colour = "gray25"),
+    axis.title = element_text(size = 14, colour = "gray25"),
+    legend.title = element_text(size = 12),
+    legend.key = element_blank(),
+    legend.position = "right",
+    legend.text = element_text(size = 12, color = "black")
+  )
+```
+compare with known groups
+```{r}
+table(wine$Class, wine$H_clust)
+```
+
+## K-means Clustering
+### Elbow plot within cluster sum of squared
+```{r}
+wss <- sapply(1:10, function(k) {
+  kmeans(wine_scaled, centers = k, nstart = 50)$tot.withinss
+})
+
+plot(1:10, wss, type="b")
+```
+### silhouette method
+```{r}
+library(cluster)
+
+# Calculate average silhouette width for k = 2 to 10
+avg_sil <- sapply(2:10, function(k) {
+  km_res <- kmeans(wine_scaled, centers = k, nstart = 100)
+  ss <- silhouette(km_res$cluster, dist(wine_scaled))
+  mean(ss[, 3]) # Column 3 contains the individual silhouette widths
+})
+
+# Plot the results
+plot(2:10, avg_sil, type = "b", pch = 19, frame = FALSE, 
+     xlab = "Number of Clusters (k)",
+     ylab = "Average Silhouette Width",
+     main = "Average Silhouette Method")
+
+# Add a vertical line at the maximum value
+abline(v = which.max(avg_sil) + 1, lty = 2, col = "red")
+```
+### k-means clustering
+```{r}
+set.seed(123)
+final_km <- kmeans(wine_scaled, centers = 3, nstart = 100)
+
+wine$KMeans_Cluster <- final_km$cluster
+```
+
+### visualise in PCA biplot
+```{r}
+ggplot() +
+  geom_point(data = df_u, aes(x = PC1, y = PC2), color = as.factor(wine$KMeans_Cluster), size = 2) +
+  geom_vline(xintercept = 0, color = "grey70", linetype = 2) +
+  geom_hline(yintercept = 0, color = "grey70", linetype = 2) +
+  scale_x_continuous(sec.axis = dup_axis(labels = NULL, name = NULL)) +
+  scale_y_continuous(sec.axis = dup_axis(labels = NULL, name = NULL)) +
+  xlab(xlabel(1)) +
+  ylab(ylabel(2)) +
+  scale_color_manual(values = c("#C77CFF","#F8766D","#83B20D")) +
+  theme(
+    axis.ticks.x = element_blank(),
+    axis.ticks.y = element_blank(),
+    panel.background = element_blank(),
+    panel.border = element_blank(),
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "gray25"),
+    text = element_text(size = 12),
+    axis.text = element_text(size = 10, colour = "gray25"),
+    axis.title = element_text(size = 14, colour = "gray25"),
+    legend.title = element_text(size = 12),
+    legend.key = element_blank(),
+    legend.position = "right",
+    legend.text = element_text(size = 12, color = "black")
+  )
+```
+### K-means and H-clust side by side
+```{r fig.width=8, fig.height=3.5}
+install.packages("patchwork")
+library(patchwork)
+
+p1 <- ggplot(df_u, aes(x = PC1, y = PC2, color = as.factor(wine$H_clust))) +
+  geom_point(size = 2) +
+  geom_vline(xintercept = 0, color = "grey70", linetype = 2) +
+  geom_hline(yintercept = 0, color = "grey70", linetype = 2) +
+  scale_color_manual(values = c("#C77CFF","#F8766D","#83B20D")) +
+  labs(title = "Hierarchical Clustering", color = "Cluster") +
+  theme(
+    axis.ticks = element_blank(),
+    panel.background = element_blank(),
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "gray25"),
+    legend.position = "right"
+  )
+
+p2 <- ggplot(df_u, aes(x = PC1, y = PC2, color = as.factor(wine$KMeans_Cluster))) +
+  geom_point(size = 2) +
+  geom_vline(xintercept = 0, color = "grey70", linetype = 2) +
+  geom_hline(yintercept = 0, color = "grey70", linetype = 2) +
+  scale_color_manual(values = c("#00BFC4","#F8766D","#7CAE00")) +
+  labs(title = "K-Means Clustering", color = "Cluster") +
+  theme(
+    axis.ticks = element_blank(),
+    panel.background = element_blank(),
+    panel.grid = element_blank(),
+    axis.line = element_line(color = "gray25"),
+    legend.position = "right"
+  )
+
+p1 + p2
+```
+
+compare with Hierarchical clustering
+```{r}
+table(wine$H_clust, wine$KMeans_Cluster)
+```
+
+
+# Classification
+
+## Decision trees classification
+```{r}
+
+set.seed(12)
+
+library(rpart)
+library(rpart.plot)
+
+wine1 <- data
+
+wine1$Class <- as.factor(wine1$Class)
+
+# Split data into train/test
+set.seed(12)
+train_idx <- sample(1:nrow(wine1), 0.7 * nrow(wine1))
+
+train_data <- wine1[train_idx, ]
+test_data  <- wine1[-train_idx, ]
+
+# Convert target to factor ONLY in training set
+train_data$Class <- factor(train_data$Class)
+
+# Align test set factor levels with training set (prevents misalignment bugs)
+test_data$Class <- factor(test_data$Class,
+                          levels = levels(train_data$Class))
+
+tree1 <- rpart(
+  Class ~ .,                     # y ~ mx1 + mx2 .....
+  data = train_data,
+  method = "class",
+  control = rpart.control(cp = 0.005, maxdepth = 4)
+)
+
+rpart.plot(tree1, main = "Single Tree")
+
+# -----------------------------
+# Evaluate one tree
+# -----------------------------
+pred_tree <- predict(tree1, test_data, type = "class")
+
+confusion_matrix <- table(Predicted = pred_tree, Actual = test_data$Class)
+print(confusion_matrix)
+
+accuracy <- mean(pred_tree == test_data$Class)
+print(paste("Tree Accuracy:", round(accuracy, 3)))
+```
+## Random Forest classification
+
+```{r}
+#install.packages("caret")
+
+# 1. Load library
+library(randomForest)
+library(caret)
+```
+
+### Build RF model
+```{r}
+# 3. Train Random Forest model
+
+set.seed(123)
+
+rf_model <- randomForest(
+  Class ~ .,
+  data = train_data,
+  ntree = 200,
+  mtry = 5,
+  importance = TRUE,
+  keep.forest = TRUE
+)
+
+# Print model summary (includes OOB error)
+print(rf_model)
+```
+
+### Check feature importance
+```{r}
+# 4. Feature Importance (Safer + clearer method)
+
+imp <- importance(rf_model)
+
+# Use MeanDecreaseAccuracy (less biased than Gini)
+imp_sorted <- imp[order(imp[, "MeanDecreaseAccuracy"], decreasing = TRUE), , drop = FALSE]
+
+# Select top 10 safely
+top_n <- min(10, nrow(imp_sorted))
+top_10 <- imp_sorted[1:top_n, , drop = FALSE]
+
+# Plot feature importance
+# Arrange from highest to lowest importance
+top_10 <- top_10[
+  order(top_10[, "MeanDecreaseAccuracy"], decreasing = F),
+  ,
+  drop = FALSE
+]
+
+par(mar = c(5, 10, 4, 2) + 0.1)
+
+barplot(
+  height = top_10[, "MeanDecreaseAccuracy"],
+  names.arg = rownames(top_10),
+  horiz = TRUE,
+  xlab = "Mean Decrease Accuracy",
+  ylab = "",
+  main = "Top 10 Feature Importance (Random Forest)",
+  las = 1,
+  cex.names = 0.8,
+  border = NA
+)
+
+# Add y-axis title farther left
+mtext(
+  "Features",
+  side = 2,
+  line = 7,
+  cex = 1.1
+)
+```
+
+### validate the model
+```{r}
+# 5. Prediction on test data
+
+rf_pred <- predict(rf_model, test_data)
+
+# Confusion matrix (clean evaluation)
+confusion_matrix_rf <- table(
+  Actual = test_data$Class,
+  Predicted = rf_pred
+)
+
+print(confusion_matrix_rf)
+
+# More complete evaluation (recommended)
+confusionMatrix(rf_pred, test_data$Class)
+
+# Accuracy
+rf_accuracy <- mean(rf_pred == test_data$Class)
+print(paste("RF Accuracy:", round(rf_accuracy, 3)))
+```
+
+
+```{r}
+# 7. Optional: Check OOB error (internal validation)
+class_names <- levels(rf_model$y)
+
+plot(
+  rf_model,
+  col = c("black", "red", "blue", "green"),
+  lwd = 2,
+  main = "Random Forest OOB Error"
+)
+
+legend(
+  "topright",
+  legend = c("Overall OOB", class_names),
+  col = c("black", "red", "blue", "green"),
+  lty = 1:length(c("Overall OOB", class_names)),
+  lwd = 2,
+  bty = "n"
+)
+```
+
+### test on new data set
+```{r}
+# 6. Predict on NEW unseen data (IMPORTANT FIXES)
+
+# Create new data
+new_data <- data.frame(
+  Alcohol = c(13.5, 12.1, 14.2, 12.8, 13.9, 11.9),
+  Malic_Acid = c(1.8, 2.5, 1.3, 2.1, 1.6, 3.0),
+  Ash = c(2.4, 2.2, 2.6, 2.3, 2.5, 2.1),
+  Alkalinity_of_Ash = c(16.5, 20.0, 18.2, 19.5, 17.0, 21.2),
+  Magnesium = c(105, 95, 120, 98, 112, 88),
+  Total_Phenols = c(2.8, 2.1, 3.0, 2.4, 2.9, 1.8),
+  Flavanoids = c(3.2, 1.9, 3.5, 2.6, 3.1, 1.5),
+  Nonflavanoid_Phenols = c(0.28, 0.35, 0.22, 0.30, 0.25, 0.40),
+  Proanthocyanins = c(1.9, 1.4, 2.2, 1.7, 2.0, 1.2),
+  Color_Intensity = c(5.2, 3.8, 6.1, 4.5, 5.8, 3.2),
+  Hue = c(1.05, 0.95, 1.12, 1.00, 1.08, 0.89),
+  OD280_OD315 = c(3.4, 2.8, 3.6, 3.1, 3.5, 2.4),
+  Proline = c(1100, 680, 1280, 850, 1180, 620)
+)
+
+# Ensure column order EXACTLY matches training predictors
+new_data <- new_data[, setdiff(names(train_data), "Class")]
+
+# Predict class
+new_predictions <- predict(rf_model, new_data)
+
+# Attach predictions
+new_data$Predicted_Class <- new_predictions
+
+# Show results
+print(new_data)
+```
+
+
+
+ 
+# Regression
+## Decision tree
+```{r}
+train_idx <- sample(1:nrow(wine1), 0.7 * nrow(wine1))
+
+train_data1 <- wine1[train_idx, ]
+test_data1  <- wine1[-train_idx, ]
+
+# 2. Decision Tree Regression
+
+tree_reg <- rpart(
+  Alcohol ~ .,
+  data = train_data1,
+  method = "anova",
+  control = rpart.control(cp = 0.005, maxdepth = 4)
+)
+
+rpart.plot(tree_reg, main = "Regression Tree (Alcohol)")
+```
+
+
+```{r}
+# Predictions
+pred_tree <- predict(tree_reg, newdata = test_data1)
+
+# Evaluation
+rmse_tree <- sqrt(mean((pred_tree - test_data1$Alcohol)^2))
+
+r2_tree <- 1 - sum((pred_tree - test_data1$Alcohol)^2) /
+  sum((test_data1$Alcohol - mean(test_data1$Alcohol))^2)
+
+print(paste("Tree RMSE:", round(rmse_tree, 3)))
+print(paste("Tree R2:", round(r2_tree, 3)))
+```
+
+
+```{r}
+# 3. Random Forest Regression
+
+set.seed(123)
+
+rf_model <- randomForest(
+  Alcohol ~ .,
+  data = train_data1,
+  ntree = 200,
+  importance = TRUE
+)
+
+print(rf_model)
+```
+
+```{r}
+str(train_data1)
+```
+
+
+```{r}
+# Feature importance
+imp <- importance(rf_model)
+
+top_idx <- order(
+  imp[, "%IncMSE"],
+  decreasing = TRUE
+)[1:10]
+
+top_10 <- imp[top_idx, , drop = FALSE]
+
+# Ascending order places the largest bar at the top
+top_10 <- top_10[
+  order(top_10[, "%IncMSE"], decreasing = FALSE),
+  ,
+  drop = FALSE
+]
+
+# Increase left margin for long feature names
+par(mar = c(5, 10, 4, 2) + 0.1)
+
+barplot(
+  height = top_10[, "%IncMSE"],
+  names.arg = rownames(top_10),
+  horiz = TRUE,
+  xlab = "% Increase in MSE",
+  ylab = "",
+  main = "Top 10 Feature Importance (Random Forest)",
+  las = 1,
+  cex.names = 0.8,
+  border = NA,
+  col = "grey75"
+)
+
+# Add y-axis title farther left
+mtext(
+  "Features",
+  side = 2,
+  line = 7,
+  cex = 1.1
+)
+```
+
+
+```{r}
+# 4. Random Forest Evaluation
+# =========================
+
+rf_pred <- predict(rf_model, newdata = test_data1)
+
+rmse_rf <- sqrt(mean((rf_pred - test_data1$Alcohol)^2))
+
+r2_rf <- 1 - sum((rf_pred - test_data1$Alcohol)^2) /
+  sum((test_data1$Alcohol - mean(test_data1$Alcohol))^2)
+
+print(paste("RF RMSE:", round(rmse_rf, 3)))
+print(paste("RF R2:", round(r2_rf, 3)))
+```
+
+```{r}
+# 4. Random Forest Evaluation
+# =========================
+
+rf_pred <- predict(rf_model, newdata = test_data1)
+
+rmse_rf <- sqrt(mean((rf_pred - test_data1$Alcohol)^2))
+
+r2_rf <- 1 - sum((rf_pred - test_data1$Alcohol)^2) /
+  sum((test_data1$Alcohol - mean(test_data1$Alcohol))^2)
+
+print(paste("RF RMSE:", round(rmse_rf, 3)))
+print(paste("RF R2:", round(r2_rf, 3)))
+
+
+# 5. OOB Error Plot
+# =========================
+
+plot(
+  rf_model$mse,
+  type = "l",
+  lwd = 2,
+  xlab = "Number of Trees",
+  ylab = "OOB Mean Squared Error",
+  main = "Random Forest Regression OOB Error"
+)
+```
+
+
+```{r}
+# 5. New Data Prediction
+# =========================
+
+new_data1 <- data.frame(
+  Class = c(1,2,1,1,1,2),
+  Malic_Acid = c(1.8, 2.5, 1.3, 2.1, 1.6, 3.0),
+  Ash = c(2.4, 2.2, 2.6, 2.3, 2.5, 2.1),
+  Alkalinity_of_Ash = c(16.5, 20.0, 18.2, 19.5, 17.0, 21.2),
+  Magnesium = c(105, 95, 120, 98, 112, 88),
+  Total_Phenols = c(2.8, 2.1, 3.0, 2.4, 2.9, 1.8),
+  Flavanoids = c(3.2, 1.9, 3.5, 2.6, 3.1, 1.5),
+  Nonflavanoid_Phenols = c(0.28, 0.35, 0.22, 0.30, 0.25, 0.40),
+  Proanthocyanins = c(1.9, 1.4, 2.2, 1.7, 2.0, 1.2),
+  Color_Intensity = c(5.2, 3.8, 6.1, 4.5, 5.8, 3.2),
+  Hue = c(1.05, 0.95, 1.12, 1.00, 1.08, 0.89),
+  OD280_OD315 = c(3.4, 2.8, 3.6, 3.1, 3.5, 2.4),
+  Proline = c(1100, 680, 1280, 850, 1180, 620)
+)
+
+new_data1$Class <- factor(
+  new_data1$Class,
+  levels = levels(train_data1$Class)
+)
+
+setdiff(names(train_data1), names(new_data1))
+setdiff(names(new_data1), names(train_data1))
+
+new_predictions <- predict(rf_model, newdata = new_data1)
+
+new_data1$Predicted_Alcohol <- new_predictions
+
+print(new_data1)
+
+```
+
+```{r}
+library(ggplot2)
+
+# Create plotting data
+pred_actual <- data.frame(
+  Actual = test_data1$Alcohol,
+  Predicted = rf_pred
+)
+
+# Predicted vs actual plot
+ggplot(pred_actual, aes(x = Actual, y = Predicted)) +
+  geom_point(size = 3, alpha = 0.75) +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    linetype = "dashed",
+    linewidth = 1
+  ) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    se = TRUE
+  ) +
+  labs(
+    title = "Random Forest: Predicted vs Actual Alcohol",
+    subtitle = paste0(
+      "RMSE = ", round(rmse_rf, 3),
+      " | R² = ", round(r2_rf, 3)
+    ),
+    x = "Actual Alcohol",
+    y = "Predicted Alcohol"
+  ) +
+  coord_equal() +
+  theme_classic(base_size = 14)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
